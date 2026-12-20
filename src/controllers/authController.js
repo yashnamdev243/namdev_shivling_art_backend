@@ -1,7 +1,8 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
-const { ActivityLog } = require("../models");
+const ActivityLog = require("../models/ActivityLog");
+// const { ActivityLog } = require("../models");
 
 const publicUser = (user) => ({
   id: user.id,
