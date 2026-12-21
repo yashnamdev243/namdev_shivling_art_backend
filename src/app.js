@@ -15,6 +15,7 @@ const reviewRoutes = require("./routes/reviewRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const couponRoutes = require("./routes/couponRoutes");
 const { generalLimiter } = require("./middleware/rateLimiter");
+const heroSliderRouter = express.Router();
 
 const app = express();
 const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:5173")
@@ -82,7 +83,8 @@ app.use("/api/contact", contactRoutes);
 app.use("/api/wishlist", wishlistRoutes);
 app.use("/api/reviews", reviewRoutes);
 app.use("/api/coupons", couponRoutes);
-
+app.use(heroSliderRouter);
+app.set("heroSliderRouter", heroSliderRouter);
 app.use((req, res) => {
   res.status(404).json({
     success: false,

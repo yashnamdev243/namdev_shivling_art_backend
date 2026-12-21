@@ -5,12 +5,13 @@ const { Server } = require("socket.io");
 const app = require("./app");
 const sequelize = require("./config/database");
 require("./models");
-
+const path = require("path");
+const { mountHeroSlider } = require("./heroSlider");
 const { registerProductSocket } = require("./sockets/productSocket");
 
 const PORT = Number(process.env.PORT || 5000);
 const server = http.createServer(app);
-
+const { requireAdmin } = require("./middleware/adminAuth");
 const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:5173")
   .split(",")
   .map((v) => v.trim())
@@ -31,6 +32,22 @@ async function start() {
   try {
     await sequelize.authenticate();
     console.log("MySQL connected.");
+
+    // Initialize Hero Slider API
+    await mountHeroSlider(app.get("heroSliderRouter"), {
+      sequelize,
+
+      // Use your existing admin authentication middleware
+      requireAdmin,
+
+      mediaDir: path.join(__dirname, "uploads", "hero-slides"),
+
+      tempDir: path.join(__dirname, ".hero-upload-staging"),
+
+      mediaUrlPrefix: "/uploads/hero-slides",
+    });
+
+    console.log("Hero Slider API registered.");
     const alter =
       String(process.env.DB_SYNC_ALTER || "false").toLowerCase() === "true";
     await sequelize.sync({ alter });
