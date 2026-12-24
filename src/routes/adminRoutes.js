@@ -19,10 +19,12 @@ router.patch("/users/:id/status", users.updateStatus);
 router.get("/activity", users.activity);
 
 router.get("/reviews", reviews.list);
+router.get("/reviews/:id", reviews.getOne);
 router.patch("/reviews/:id/status", reviews.updateStatus);
 router.patch("/reviews/:id/approve", reviews.approve);
 router.patch("/reviews/:id/reject", reviews.reject);
 router.patch("/reviews/:id/feature", reviews.feature);
+router.patch("/reviews/:id/featured", reviews.feature);
 router.delete("/reviews/:id", reviews.remove);
 
 /* Wishlist */
@@ -30,6 +32,7 @@ router.get("/wishlists", wishlist.adminList);
 
 /* Likes */
 router.get("/likes", like.adminList);
+router.delete("/likes/:id", like.remove);
 router.get("/products/:productId/likes", like.users);
 
 /* Coupons */

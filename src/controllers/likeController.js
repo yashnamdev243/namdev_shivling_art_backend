@@ -43,7 +43,7 @@ exports.toggle = async (req, res) => {
 
     const io = req.app.get("io");
     if (io) io.to(`product:${productId}`).emit("product:likes", {
-      productId, likeCount, liked, users: users.map(x => x.user).filter(Boolean),
+      productId, likeCount, users: users.map(x => x.user).filter(Boolean),
     });
 
     return res.json({ success: true, liked, likeCount, users: users.map(x => x.user).filter(Boolean), message: liked ? "Product liked." : "Like removed." });
@@ -100,17 +100,86 @@ exports.users = async (req, res) => {
 exports.adminList = async (req, res) => {
   try {
     const { ProductLike, User, Product } = require("../models");
-    const rows = await ProductLike.findAll({
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+    const result = await ProductLike.findAndCountAll({
       include: [
         { model: User, as: "user", attributes: ["id", "name", "email", "avatar"] },
-        { model: Product, as: "product", attributes: ["id", "name", "image"] },
+        { model: Product, as: "product", attributes: ["id", "name", "image", "slug"] },
       ],
       order: [["createdAt", "DESC"]],
-      limit: Math.min(500, Math.max(1, Number(req.query.limit || 200))),
+      limit,
+      offset: (page - 1) * limit,
     });
-    return res.json({ success: true, likes: rows });
+    return res.json({
+      success: true,
+      likes: result.rows,
+      total: result.count,
+      page,
+      totalPages: Math.ceil(result.count / limit),
+    });
   } catch (error) {
     console.error("ADMIN LIKES:", error);
     return res.status(500).json({ success: false, message: "Unable to load like tracking." });
+  }
+};
+
+exports.remove = async (req, res) => {
+  try {
+    const likeId = Number(req.params.id);
+    if (!Number.isInteger(likeId) || likeId <= 0) {
+      return res.status(400).json({ success: false, message: "Invalid like ID." });
+    }
+
+    const existing = await ProductLike.findByPk(likeId);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "Like record not found." });
+    }
+
+    const productId = existing.product_id;
+    await existing.destroy();
+
+    const [likeCount, users] = await Promise.all([
+      ProductLike.count({ where: { product_id: productId } }),
+      ProductLike.findAll({
+        where: { product_id: productId },
+        include: [{ model: User, as: "user", attributes: ["id", "name", "avatar"] }],
+        order: [["createdAt", "DESC"]],
+        limit: 10,
+      }),
+    ]);
+
+    try {
+      await ActivityLog.create({
+        product_id: productId,
+        action: "ADMIN_LIKE_DELETE",
+        metadata: { likeId, adminEmail: req.admin?.email || null },
+        ip_address: req.ip,
+        user_agent: req.get("user-agent") || null,
+      });
+    } catch (e) {
+      console.error("Admin like delete activity:", e.message);
+    }
+
+    const io = req.app.get("io");
+    if (io) {
+      // Do not broadcast a personal `liked` boolean to all viewers in the room.
+      io.to(`product:${productId}`).emit("product:likes", {
+        productId,
+        likeCount,
+        users: users.map((x) => x.user).filter(Boolean),
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Like deleted successfully",
+      id: likeId,
+      productId,
+      likeCount,
+    });
+  } catch (error) {
+    console.error("ADMIN DELETE LIKE:", error);
+    return res.status(500).json({ success: false, message: "Unable to delete like." });
   }
 };

@@ -25,6 +25,7 @@ function reviewPayload(review) {
     status: review.status,
     is_featured: Boolean(review.is_featured),
     createdAt: review.createdAt,
+    updatedAt: review.updatedAt,
     user: review.user
       ? {
           id: review.user.id,
@@ -33,6 +34,21 @@ function reviewPayload(review) {
           city: review.user.city,
         }
       : null,
+  };
+}
+
+function buildRatingStats(reviews) {
+  const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  let sum = 0;
+  for (const r of reviews) {
+    const val = Math.min(5, Math.max(1, Math.round(Number(r.rating) || 0)));
+    distribution[val] += 1;
+    sum += Number(r.rating) || 0;
+  }
+  return {
+    count: reviews.length,
+    rating: reviews.length ? Number((sum / reviews.length).toFixed(1)) : 0,
+    distribution,
   };
 }
 
@@ -56,19 +72,137 @@ exports.listByProduct = async (req, res) => {
       order: [["createdAt", "DESC"]],
     });
 
-    const rating = reviews.length
-      ? reviews.reduce((sum, r) => sum + Number(r.rating), 0) / reviews.length
-      : 0;
     return res.json({
       success: true,
       reviews: reviews.map(reviewPayload),
-      stats: { count: reviews.length, rating: Number(rating.toFixed(1)) },
+      stats: buildRatingStats(reviews),
     });
   } catch (error) {
     console.error("LIST REVIEWS:", error);
     return res
       .status(500)
       .json({ success: false, message: "Unable to load reviews." });
+  }
+};
+
+exports.getMine = async (req, res) => {
+  try {
+    const productId = Number(req.params.productId);
+    const userId = Number(req.userId);
+    if (!Number.isInteger(productId) || productId <= 0) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid product ID." });
+    }
+
+    const review = await Review.findOne({
+      where: { product_id: productId, user_id: userId },
+      include: [
+        {
+          model: User,
+          as: "user",
+          attributes: ["id", "name", "avatar", "city"],
+        },
+      ],
+    });
+
+    return res.json({
+      success: true,
+      review: review ? reviewPayload(review) : null,
+    });
+  } catch (error) {
+    console.error("GET MY REVIEW:", error);
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to load your review." });
+  }
+};
+
+exports.update = async (req, res) => {
+  try {
+    const reviewId = Number(req.params.reviewId);
+    const userId = Number(req.userId);
+
+    if (!Number.isInteger(reviewId) || reviewId <= 0) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Invalid review ID." });
+    }
+
+    const review = await Review.findByPk(reviewId);
+    if (!review) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Review not found." });
+    }
+
+    // Strict server-side ownership validation (never trust client userId).
+    if (Number(review.user_id) !== userId) {
+      return res
+        .status(403)
+        .json({ success: false, message: "You can only edit your own review." });
+    }
+
+    const rating = Number(req.body.rating);
+    const comment = String(req.body.comment || "").trim();
+
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Rating must be between 1 and 5." });
+    }
+    if (comment.length < 3) {
+      return res.status(400).json({
+        success: false,
+        message: "Review must contain at least 3 characters.",
+      });
+    }
+    if (comment.length > 2000) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Review is too long." });
+    }
+
+    // Mass-assignment safe: only rating, comment, and moderation reset are written.
+    await review.update({
+      rating,
+      comment,
+      status: "pending",
+      is_featured: false,
+    });
+
+    const fresh = await Review.findByPk(review.id, {
+      include: [
+        {
+          model: User,
+          as: "user",
+          attributes: ["id", "name", "avatar", "city"],
+        },
+      ],
+    });
+
+    const payload = reviewPayload(fresh);
+    await logActivity(req, "REVIEW_UPDATE", review.product_id, {
+      reviewId: review.id,
+      rating,
+    });
+
+    const io = req.app.get("io");
+    if (io) {
+      io.to(`product:${review.product_id}`).emit("product:review:updated", payload);
+      io.emit("review:updated", payload);
+    }
+
+    return res.json({
+      success: true,
+      message: "Review updated successfully and submitted for approval.",
+      review: payload,
+    });
+  } catch (error) {
+    console.error("UPDATE MY REVIEW:", error);
+    return res
+      .status(500)
+      .json({ success: false, message: "Unable to update review." });
   }
 };
 
